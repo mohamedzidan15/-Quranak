@@ -70,6 +70,17 @@ jobs:
           test -f "$PROJECT_DIR/build.gradle.kts"
           test -f "$PROJECT_DIR/app/build.gradle.kts"
           test -f "$PROJECT_DIR/app/src/main/AndroidManifest.xml"
+          # Remove an invalid Android framework style attribute from the uploaded source.
+          # RTL is already enabled correctly through android:supportsRtl in the manifest.
+          THEME_FILE="$PROJECT_DIR/app/src/main/res/values/themes.xml"
+          if grep -q 'android:windowLayoutDirection' "$THEME_FILE"; then
+            sed -i '/android:windowLayoutDirection/d' "$THEME_FILE"
+          fi
+          if grep -q 'android:windowLayoutDirection' "$THEME_FILE"; then
+            echo "Invalid android:windowLayoutDirection attribute remains in themes.xml" >&2
+            exit 1
+          fi
+          echo "Applied Android resource fix to themes.xml"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
       - name: Set up Gradle 8.9
