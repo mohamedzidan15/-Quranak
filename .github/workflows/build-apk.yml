@@ -11,9 +11,17 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: quranek-apk-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -24,30 +32,63 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK packages
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
-
-      - name: Extract the uploaded Android project
+      - name: Verify Android SDK tools
         run: |
-          unzip -q Quranek-Android.zip -d .
-          test -f Quranek/app/build.gradle.kts
-          test -f Quranek/settings.gradle.kts
+          test -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --version
+
+      - name: Accept Android SDK licenses
+        shell: bash
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --licenses
+
+      - name: Install required Android SDK packages
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
+
+      - name: Extract and validate the actual project
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s Quranek-Android.zip
+          unzip -q Quranek-Android.zip -d extracted
+          test -f extracted/Quranek/settings.gradle.kts
+          test -f extracted/Quranek/build.gradle.kts
+          test -f extracted/Quranek/app/build.gradle.kts
+          test -f extracted/Quranek/app/src/main/AndroidManifest.xml
+          echo "PROJECT_DIR=$GITHUB_WORKSPACE/extracted/Quranek" >> "$GITHUB_ENV"
 
       - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
+      - name: Verify Gradle and project configuration
+        working-directory: extracted/Quranek
+        run: |
+          gradle --version
+          gradle --no-daemon help
+
       - name: Build debug APK
-        working-directory: Quranek
-        run: gradle --no-daemon assembleDebug
+        working-directory: extracted/Quranek
+        run: gradle --no-daemon --stacktrace assembleDebug
+
+      - name: Verify APK was produced
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="$(find extracted/Quranek/app/build/outputs/apk/debug -maxdepth 1 -type f -name '*.apk' -print -quit)"
+          test -n "$APK"
+          echo "APK_PATH=$APK" >> "$GITHUB_ENV"
+          ls -lh "$APK"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Quranek-debug-apk
-          path: Quranek/app/build/outputs/apk/debug/*.apk
+          path: ${{ env.APK_PATH }}
           if-no-files-found: error
+          retention-days: 14
